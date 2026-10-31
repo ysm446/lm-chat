@@ -1,7 +1,7 @@
 # Plan
 
 作成日時: 2026-06-07 21:51
-更新日時: 2026-07-07
+更新日時: 2026-10-31 22:44
 
 このファイルは、次に進める作業を相談しながら整理するための進捗管理ドキュメントです。
 
@@ -128,4 +128,4 @@ Obsidian の vault に近い形で、アプリが開く「ライブラリ（デ�
 - ランタイムとコンテキスト長: `docs/design/runtime/`
 - UI スタイルガイド: `docs/design/style-guide.md`
 - 旧計画メモ: `docs/design/plans/`
-- 更新履歴: `docs/changelog.md`
+- 更新履歴: `CHANGELOG.md`
