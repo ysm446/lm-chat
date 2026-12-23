@@ -65,6 +65,12 @@ export type LocalModel = {
   context_length?: number | null;
   parameter_count?: number | null;
   multimodal?: boolean;
+  /** チャットテンプレートから判別した思考設定。efforts が空ならオン/オフのみ */
+  reasoning?: {
+    efforts: string[];
+    default_effort: string | null;
+    can_disable_thinking: boolean;
+  };
   /** 最近使った順位（0 が最新）。未使用なら null */
   recent_rank?: number | null;
 };
@@ -194,6 +200,7 @@ export type AppSettings = {
   debug_prompt_log: boolean;
   show_system_resources: boolean;
   chat_scroll_position: string;
+  reasoning_by_model: Record<string, string>;
 } & Record<SettingsSectionKey, boolean>;
 
 export type AppSettingsPatch = Partial<{
@@ -211,6 +218,7 @@ export type AppSettingsPatch = Partial<{
   debug_prompt_log: boolean;
   show_system_resources: boolean;
   chat_scroll_position: string;
+  reasoning_by_model: Record<string, string>;
 } & Record<SettingsSectionKey, boolean>>;
 
 const API_BASE = window.lmChat?.apiBase ?? import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
@@ -672,18 +680,20 @@ export function saveActiveSystemPrompt(text: string, activeId?: string) {
   });
 }
 
+export type ThinkingOption = { enabled: boolean; effort: string | null };
+
 export type TempMessage = { role: "user" | "assistant"; content: string };
 
 export async function streamTempChatMessage(
   messages: TempMessage[],
-  thinkingEnabled: boolean,
+  thinking: ThinkingOption,
   systemPrompt: string | null,
   handlers: StreamHandlers<void>,
   signal?: AbortSignal
 ) {
   await streamEvents(
     "/chat/temp/stream",
-    { messages, thinking_enabled: thinkingEnabled, system_prompt: systemPrompt },
+    { messages, thinking_enabled: thinking.enabled, reasoning_effort: thinking.effort, system_prompt: systemPrompt },
     handlers,
     () => undefined,
     signal
@@ -692,7 +702,7 @@ export async function streamTempChatMessage(
 
 export async function streamContinueMessage(
   sessionId: string,
-  thinkingEnabled: boolean,
+  thinking: ThinkingOption,
   memoryEnabled: boolean,
   docRagEnabled: boolean,
   handlers: StreamHandlers<ApiSession>,
@@ -703,7 +713,8 @@ export async function streamContinueMessage(
     "/chat/continue/stream",
     {
       session_id: sessionId,
-      thinking_enabled: thinkingEnabled,
+      thinking_enabled: thinking.enabled,
+      reasoning_effort: thinking.effort,
       memory_enabled: memoryEnabled,
       doc_rag_enabled: docRagEnabled,
       system_prompt: systemPrompt ?? null,
@@ -717,7 +728,7 @@ export async function streamContinueMessage(
 export async function streamRegenerateMessage(
   sessionId: string,
   userMessageId: string,
-  thinkingEnabled: boolean,
+  thinking: ThinkingOption,
   memoryEnabled: boolean,
   docRagEnabled: boolean,
   handlers: StreamHandlers<ApiSession>,
@@ -729,7 +740,8 @@ export async function streamRegenerateMessage(
     {
       session_id: sessionId,
       user_message_id: userMessageId,
-      thinking_enabled: thinkingEnabled,
+      thinking_enabled: thinking.enabled,
+      reasoning_effort: thinking.effort,
       memory_enabled: memoryEnabled,
       doc_rag_enabled: docRagEnabled,
       system_prompt: systemPrompt ?? null,
@@ -746,7 +758,7 @@ export async function streamChatMessage(
   image: ImageAttachmentInput | null,
   memoryEnabled: boolean,
   docRagEnabled: boolean,
-  thinkingEnabled: boolean,
+  thinking: ThinkingOption,
   handlers: StreamHandlers<ApiSession>,
   signal?: AbortSignal,
   systemPrompt?: string | null
@@ -760,7 +772,8 @@ export async function streamChatMessage(
       image_preview_data: image?.imagePreviewData ?? null,
       memory_enabled: memoryEnabled,
       doc_rag_enabled: docRagEnabled,
-      thinking_enabled: thinkingEnabled,
+      thinking_enabled: thinking.enabled,
+      reasoning_effort: thinking.effort,
       system_prompt: systemPrompt ?? null
     },
     handlers,
@@ -776,7 +789,7 @@ export async function streamInsertMessage(
   image: ImageAttachmentInput | null,
   memoryEnabled: boolean,
   docRagEnabled: boolean,
-  thinkingEnabled: boolean,
+  thinking: ThinkingOption,
   handlers: StreamHandlers<ApiSession>,
   signal?: AbortSignal,
   systemPrompt?: string | null
@@ -791,7 +804,8 @@ export async function streamInsertMessage(
       image_preview_data: image?.imagePreviewData ?? null,
       memory_enabled: memoryEnabled,
       doc_rag_enabled: docRagEnabled,
-      thinking_enabled: thinkingEnabled,
+      thinking_enabled: thinking.enabled,
+      reasoning_effort: thinking.effort,
       system_prompt: systemPrompt ?? null
     },
     handlers,

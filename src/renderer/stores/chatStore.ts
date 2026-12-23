@@ -10,6 +10,7 @@ import {
   type LocalModel,
 } from "./chatStoreTypes";
 import { scheduleDocumentIndexPolling } from "./documentIndexPoller";
+import { getThinkingOption } from "./reasoning";
 import {
   appendSessionMessage as appendSessionMessageRequest,
   branchSession as branchSessionRequest,
@@ -43,6 +44,7 @@ import {
   switchLlamaModel,
   updateDocument as updateDocumentRequest,
   updateMessage as updateMessageRequest,
+  updateSettings,
   generateSessionTitle as generateSessionTitleRequest,
   updateSession as updateSessionRequest,
   updateWorkspace as updateWorkspaceRequest,
@@ -140,7 +142,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isSwitchingModel: false,
   memoryEnabled: true,
   docRagEnabled: true,
-  thinkingEnabled: false,
+  reasoningByModel: {},
   autocompleteEnabled: false,
   correctionEnabled: true,
   chatScrollPosition: "bottom" as "bottom" | "top",
@@ -202,6 +204,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       set({
         systemPromptText: sp.active_text,
         correctionEnabled: settings.correction_enabled ?? true,
+        reasoningByModel: settings.reasoning_by_model ?? {},
         chatScrollPosition: (settings.chat_scroll_position as "bottom" | "top") ?? "bottom",
       });
     } catch {
@@ -280,7 +283,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   })),
 
   sendTempMessage: async (content) => {
-    const { tempMessages, systemPromptText, thinkingEnabled } = get();
+    const { tempMessages, systemPromptText } = get();
     const userMsg = optimisticMessage("user", content);
     const assistantMsg = optimisticMessage("assistant", "");
     const controller = new AbortController();
@@ -299,7 +302,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       await streamTempChatMessage(
         apiMessages,
-        thinkingEnabled,
+        getThinkingOption(get()),
         systemPromptText || null,
         {
           onToken: (chunk) => {
@@ -342,7 +345,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   toggleMemory: () => set((state) => ({ memoryEnabled: !state.memoryEnabled })),
   toggleDocRag: () => set((state) => ({ docRagEnabled: !state.docRagEnabled })),
-  toggleThinking: () => set((state) => ({ thinkingEnabled: !state.thinkingEnabled })),
+  setReasoningChoice: (choice) => {
+    const { activeModelPath, reasoningByModel } = get();
+    if (!activeModelPath) return;
+    const next = { ...reasoningByModel, [activeModelPath]: choice };
+    set({ reasoningByModel: next });
+    // 保存に失敗しても、このセッション中の選択は有効なまま使える
+    updateSettings({ reasoning_by_model: next }).catch(() => {});
+  },
   toggleAutocomplete: () => set((state) => ({ autocompleteEnabled: !state.autocompleteEnabled })),
   setCorrectionEnabled: (enabled) => set({ correctionEnabled: enabled }),
   setChatScrollPosition: (value) => set({ chatScrollPosition: value }),
@@ -703,7 +713,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       await streamRegenerateMessage(
         sessionId,
         userMessageId,
-        get().thinkingEnabled,
+        getThinkingOption(get()),
         get().memoryEnabled,
         get().docRagEnabled,
         {
@@ -787,7 +797,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
 
     try {
-      await streamChatMessage(sessionId, content, image ?? null, get().memoryEnabled, get().docRagEnabled, get().thinkingEnabled, {
+      await streamChatMessage(sessionId, content, image ?? null, get().memoryEnabled, get().docRagEnabled, getThinkingOption(get()), {
         onToken: (chunk) => {
           tokenCount++;
           set((state) => ({
@@ -931,7 +941,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         image ?? null,
         get().memoryEnabled,
         get().docRagEnabled,
-        get().thinkingEnabled,
+        getThinkingOption(get()),
         {
           onToken: (chunk) => {
             set((state) => ({
@@ -1038,7 +1048,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
 
     try {
-      await streamContinueMessage(sessionId, get().thinkingEnabled, get().memoryEnabled, get().docRagEnabled, {
+      await streamContinueMessage(sessionId, getThinkingOption(get()), get().memoryEnabled, get().docRagEnabled, {
         onToken: (chunk) => {
           tokenCount++;
           set((state) => ({

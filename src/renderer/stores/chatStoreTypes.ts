@@ -29,7 +29,8 @@ export type ChatState = {
   isSwitchingModel: boolean;
   memoryEnabled: boolean;
   docRagEnabled: boolean;
-  thinkingEnabled: boolean;
+  /** モデルの絶対パス → 思考の選択値。モデルごとに使えるレベルが違うため個別に持つ */
+  reasoningByModel: Record<string, string>;
   autocompleteEnabled: boolean;
   correctionEnabled: boolean;
   chatScrollPosition: "bottom" | "top";
@@ -45,7 +46,7 @@ export type ChatState = {
   ejectModel: () => Promise<void>;
   toggleMemory: () => void;
   toggleDocRag: () => void;
-  toggleThinking: () => void;
+  setReasoningChoice: (choice: string) => void;
   toggleAutocomplete: () => void;
   setCorrectionEnabled: (enabled: boolean) => void;
   setChatScrollPosition: (value: "bottom" | "top") => void;

@@ -5,3 +5,4 @@ sentence-transformers
 sqlite-vec
 psutil
 pynvml
+jinja2

@@ -117,6 +117,7 @@ class ChatSendRequest(BaseModel):
     memory_enabled: bool = True
     doc_rag_enabled: bool = True
     thinking_enabled: bool = False
+    reasoning_effort: str | None = None
     system_prompt: str | None = None
     include_all_prompt_images: bool | None = None
 
@@ -127,6 +128,7 @@ class ChatRegenerateRequest(BaseModel):
     memory_enabled: bool = True
     doc_rag_enabled: bool = True
     thinking_enabled: bool = False
+    reasoning_effort: str | None = None
     system_prompt: str | None = None
     include_all_prompt_images: bool | None = None
 
@@ -140,6 +142,7 @@ class ChatInsertRequest(BaseModel):
     memory_enabled: bool = True
     doc_rag_enabled: bool = True
     thinking_enabled: bool = False
+    reasoning_effort: str | None = None
     system_prompt: str | None = None
     include_all_prompt_images: bool | None = None
 
@@ -153,6 +156,7 @@ class TempChatRequest(BaseModel):
     messages: list[TempChatMessage]
     system_prompt: str | None = None
     thinking_enabled: bool = False
+    reasoning_effort: str | None = None
 
 
 class ChatSendResponse(BaseModel):

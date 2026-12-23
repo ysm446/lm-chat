@@ -2333,6 +2333,11 @@ details.thinking-block[open] .thinking-chevron {
 .composer-chip:hover { color: var(--text-dim); border-color: var(--border-strong); }
 .composer-chip.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
 
+.composer-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+.composer-chip-select { cursor: pointer; }
+.composer-chip-select option { background: var(--bg-card); color: var(--text); }
+.composer-chip-select:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+
 .composer-divider {
   width: 1px;
   height: 18px;

@@ -18,6 +18,8 @@ _DEFAULTS: dict = {
     "debug_prompt_log": False,
     "show_system_resources": False,
     "chat_scroll_position": "bottom",
+    # モデルの絶対パス → 思考の選択値（"off" / "on" / "low" など）
+    "reasoning_by_model": {},
     "settings_context_open": False,
     "settings_memory_open": False,
     "settings_documents_open": False,

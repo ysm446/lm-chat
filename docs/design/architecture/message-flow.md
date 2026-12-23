@@ -64,7 +64,7 @@
 POST http://127.0.0.1:8000/chat/send/stream
 {
   session_id, content, image_data,
-  memory_enabled, thinking_enabled, system_prompt
+  memory_enabled, thinking_enabled, reasoning_effort, system_prompt
 }
 ```
 
@@ -102,7 +102,7 @@ POST http://127.0.0.1:8000/chat/send/stream
   - システムプロンプト（+ 記憶コンテキスト）を先頭に追加
   - 画像がある場合は `image_url` 形式のコンテンツにする
 - llama-server の `/v1/chat/completions` に `stream: true` でリクエストを送信
-- `thinking_enabled` に応じて `chat_template_kwargs.enable_thinking` と `thinking.type` を制御
+- `thinking_enabled` に応じて `chat_template_kwargs.enable_thinking` と `thinking.type` を制御。思考オンかつ `reasoning_effort` があれば `chat_template_kwargs.reasoning_effort` も送る
 
 #### プロンプトはどうまとめられ、どの順序で送られるか
 

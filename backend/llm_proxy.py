@@ -19,6 +19,7 @@ class GenerationStats(TypedDict):
 
 from fastapi import HTTPException
 
+from .reasoning import effort_when_disabled
 from .models import Session
 
 LLAMA_SERVER_BASE_URL = os.environ.get("LLAMA_SERVER_BASE_URL", "http://127.0.0.1:8080")
@@ -84,9 +85,8 @@ def summarize_image(image_ref: str, user_text: str = "") -> str:
         "stream": False,
         "max_tokens": 500,
         "temperature": 0.2,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "thinking": {"type": "disabled"},
     }
+    _apply_thinking(payload, False)
     req = request.Request(
         f"{LLAMA_SERVER_BASE_URL}/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -175,9 +175,8 @@ def generate_title(text: str) -> str:
         ],
         "stream": False,
         "max_tokens": 50,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "thinking": {"type": "disabled"},
     }
+    _apply_thinking(title_payload, False)
     req = request.Request(
         f"{LLAMA_SERVER_BASE_URL}/v1/chat/completions",
         data=json.dumps(title_payload).encode("utf-8"),
@@ -217,9 +216,8 @@ def autocomplete(text: str, max_tokens: int = 80) -> str:
         "stream": False,
         "max_tokens": max_tokens,
         "temperature": 0.3,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "thinking": {"type": "disabled"},
     }
+    _apply_thinking(payload, False)
     req = request.Request(
         f"{LLAMA_SERVER_BASE_URL}/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -298,9 +296,8 @@ def correct(text: str, system_prompt: str | None = None) -> str:
         "stream": False,
         "max_tokens": 200,
         "temperature": 0.3,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "thinking": {"type": "disabled"},
     }
+    _apply_thinking(payload, False)
     req = request.Request(
         f"{LLAMA_SERVER_BASE_URL}/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -315,6 +312,28 @@ def correct(text: str, system_prompt: str | None = None) -> str:
         return ""
 
 
+# 思考をオフにできないモデルで、タイトル生成や補完の max_tokens に上乗せする思考ぶんの余裕
+_FORCED_THINKING_TOKENS = 512
+
+
+def _apply_thinking(payload: dict, enabled: bool, reasoning_effort: str | None = None) -> None:
+    """思考のオン/オフとレベルを payload に反映する。
+
+    オフのときは指定されたレベルを無視する（Qwen4 などは両方の指定を矛盾としてエラーにする）。
+    思考をオフにできないモデルだけは、代わりに最も弱いレベルを送る。
+    """
+    template_kwargs: dict = {"enable_thinking": enabled}
+    effort = reasoning_effort if enabled else effort_when_disabled()
+    if effort:
+        template_kwargs["reasoning_effort"] = effort
+    if not enabled and effort and "max_tokens" in payload:
+        # 短い上限が思考だけで尽きて、本文が空になるのを防ぐ
+        payload["max_tokens"] += _FORCED_THINKING_TOKENS
+    payload["chat_template_kwargs"] = template_kwargs
+    if not enabled:
+        payload["thinking"] = {"type": "disabled"}
+
+
 def generate_chat_completion(
     session: Session,
     memory_context: str = "",
@@ -322,16 +341,15 @@ def generate_chat_completion(
     system_prompt: str | None = None,
     temperature: float = 0.8,
     messages: list[dict] | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
     payload = {
         "model": session.model_name or LLAMA_MODEL,
         "messages": messages if messages is not None else build_chat_messages(session, memory_context, system_prompt),
         "stream": False,
         "temperature": temperature,
-        "chat_template_kwargs": {"enable_thinking": thinking_enabled},
     }
-    if not thinking_enabled:
-        payload["thinking"] = {"type": "disabled"}
+    _apply_thinking(payload, thinking_enabled, reasoning_effort)
     req = request.Request(
         f"{LLAMA_SERVER_BASE_URL}/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -405,7 +423,13 @@ def _iter_stream(payload: dict) -> Iterator[str | GenerationStats]:
         raise HTTPException(status_code=503, detail=f"llama-server is unavailable: {exc}") from exc
 
 
-def stream_temp_chat(messages: list[dict], thinking_enabled: bool = False, system_prompt: str | None = None, temperature: float = 0.8) -> Iterator[str | GenerationStats]:
+def stream_temp_chat(
+    messages: list[dict],
+    thinking_enabled: bool = False,
+    system_prompt: str | None = None,
+    temperature: float = 0.8,
+    reasoning_effort: str | None = None,
+) -> Iterator[str | GenerationStats]:
     base = system_prompt if system_prompt else SYSTEM_PROMPT
     built = [{"role": "system", "content": base}] + [{"role": m["role"], "content": m["content"]} for m in messages]
     payload: dict = {
@@ -413,10 +437,8 @@ def stream_temp_chat(messages: list[dict], thinking_enabled: bool = False, syste
         "messages": built,
         "stream": True,
         "temperature": temperature,
-        "chat_template_kwargs": {"enable_thinking": thinking_enabled},
     }
-    if not thinking_enabled:
-        payload["thinking"] = {"type": "disabled"}
+    _apply_thinking(payload, thinking_enabled, reasoning_effort)
     yield from _iter_stream(payload)
 
 
@@ -427,16 +449,15 @@ def stream_chat_completion(
     system_prompt: str | None = None,
     temperature: float = 0.8,
     messages: list[dict] | None = None,
+    reasoning_effort: str | None = None,
 ) -> Iterator[str | GenerationStats]:
     payload: dict = {
         "model": session.model_name or LLAMA_MODEL,
         "messages": messages if messages is not None else build_chat_messages(session, memory_context, system_prompt),
         "stream": True,
         "temperature": temperature,
-        "chat_template_kwargs": {"enable_thinking": thinking_enabled},
     }
-    if not thinking_enabled:
-        payload["thinking"] = {"type": "disabled"}
+    _apply_thinking(payload, thinking_enabled, reasoning_effort)
     yield from _iter_stream(payload)
 
 

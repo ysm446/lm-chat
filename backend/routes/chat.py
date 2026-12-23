@@ -41,6 +41,7 @@ router = APIRouter()
 class ChatContinueRequest(BaseModel):
     session_id: str
     thinking_enabled: bool = False
+    reasoning_effort: str | None = None
     memory_enabled: bool = True
     doc_rag_enabled: bool = True
     system_prompt: str | None = None
@@ -57,7 +58,10 @@ def chat_temp_stream(payload: TempChatRequest) -> StreamingResponse:
         stats_box: list = []
         try:
             yield from iter_token_events(
-                stream_temp_chat(messages, payload.thinking_enabled, payload.system_prompt, temperature),
+                stream_temp_chat(
+                    messages, payload.thinking_enabled, payload.system_prompt, temperature,
+                    reasoning_effort=payload.reasoning_effort,
+                ),
                 collected,
                 stats_box,
             )
@@ -99,7 +103,7 @@ def chat_send(payload: ChatSendRequest) -> ChatSendResponse:
     prompt_messages = build_prompt_messages(session, full_context, payload.system_prompt, payload.include_all_prompt_images)
     assistant_text = generate_chat_completion(
         session, full_context, payload.thinking_enabled, payload.system_prompt, temperature,
-        messages=prompt_messages,
+        messages=prompt_messages, reasoning_effort=payload.reasoning_effort,
     )
     assistant_message = store.append_message(
         payload.session_id,
@@ -153,6 +157,7 @@ def chat_send_stream(payload: ChatSendRequest) -> StreamingResponse:
                 stream_chat_completion(
                     session, full_context, payload.thinking_enabled,
                     payload.system_prompt, temperature, messages=prompt_messages,
+                    reasoning_effort=payload.reasoning_effort,
                 ),
                 collected,
                 stats_box,
@@ -210,6 +215,7 @@ def chat_continue_stream(payload: ChatContinueRequest) -> StreamingResponse:
                 stream_chat_completion(
                     session, full_context, payload.thinking_enabled,
                     payload.system_prompt, temperature, messages=prompt_messages,
+                    reasoning_effort=payload.reasoning_effort,
                 ),
                 collected,
                 stats_box,
@@ -276,6 +282,7 @@ def chat_regenerate_stream(payload: ChatRegenerateRequest) -> StreamingResponse:
                 stream_chat_completion(
                     generation_session, full_context, payload.thinking_enabled,
                     payload.system_prompt, temperature, messages=prompt_messages,
+                    reasoning_effort=payload.reasoning_effort,
                 ),
                 collected,
                 stats_box,
@@ -367,6 +374,7 @@ def chat_insert_stream(payload: ChatInsertRequest) -> StreamingResponse:
                 stream_chat_completion(
                     generation_session, full_context, payload.thinking_enabled,
                     payload.system_prompt, temperature, messages=prompt_messages,
+                    reasoning_effort=payload.reasoning_effort,
                 ),
                 collected,
                 stats_box,

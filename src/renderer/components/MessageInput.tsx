@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fetchAutocomplete, fetchCorrect, getConfig, getSessionTokenCount } from "../api";
 import { buildImageAttachment, PendingImageAttachment } from "../imageAttachment";
 import { useChatStore } from "../stores/chatStore";
+import { getOffEffort, getReasoningChoice, getReasoningChoices } from "../stores/reasoning";
 
 function normalizeAutocompleteSuggestion(prefix: string, completion: string) {
   const normalizedPrefix = prefix.replace(/\r\n/g, "\n");
@@ -42,8 +43,12 @@ export function MessageInput() {
   const toggleMemory = useChatStore((state) => state.toggleMemory);
   const docRagEnabled = useChatStore((state) => state.docRagEnabled);
   const toggleDocRag = useChatStore((state) => state.toggleDocRag);
-  const thinkingEnabled = useChatStore((state) => state.thinkingEnabled);
-  const toggleThinking = useChatStore((state) => state.toggleThinking);
+  const reasoningChoice = useChatStore(getReasoningChoice);
+  // 配列は毎回新しく作られるため、再レンダリングが続かないよう文字列にして購読する
+  const reasoningChoices = useChatStore((state) => getReasoningChoices(state).join(",")).split(",");
+  const offEffort = useChatStore(getOffEffort);
+  const setReasoningChoice = useChatStore((state) => state.setReasoningChoice);
+  const thinkingEnabled = reasoningChoice !== "off";
   const autocompleteEnabled = useChatStore((state) => state.autocompleteEnabled);
   const correctionEnabled = useChatStore((state) => state.correctionEnabled);
   const toggleAutocomplete = useChatStore((state) => state.toggleAutocomplete);
@@ -531,13 +536,28 @@ export function MessageInput() {
               資料
             </button>
 
-            <button
-              className={`composer-chip${thinkingEnabled ? " active" : ""}`}
-              onClick={toggleThinking}
-              title={thinkingEnabled ? "思考モードをオフにする" : "思考モードをオンにする"}
-            >
-              思考
-            </button>
+            {reasoningChoices.includes("on") ? (
+              <button
+                className={`composer-chip${thinkingEnabled ? " active" : ""}`}
+                onClick={() => setReasoningChoice(thinkingEnabled ? "off" : "on")}
+                disabled={!modelReady}
+                title={thinkingEnabled ? "思考モードをオフにする" : "思考モードをオンにする"}
+              >
+                思考
+              </button>
+            ) : (
+              <select
+                className={`composer-chip composer-chip-select${thinkingEnabled ? " active" : ""}`}
+                value={reasoningChoice}
+                onChange={(event) => setReasoningChoice(event.target.value)}
+                aria-label="思考レベル"
+                title={offEffort ? `思考レベル（モデルごとに保存）。このモデルは思考を完全には止められないため、オフでは ${offEffort} になります` : "思考レベル（モデルごとに保存）"}
+              >
+                {reasoningChoices.map((choice) => (
+                  <option key={choice} value={choice}>思考: {choice !== "off" ? choice : offEffort ? `オフ (${offEffort})` : "オフ"}</option>
+                ))}
+              </select>
+            )}
 
             <button
               className={`composer-chip${autocompleteEnabled ? " active" : ""}`}
