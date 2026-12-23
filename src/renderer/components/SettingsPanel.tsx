@@ -3,6 +3,7 @@ import {
   type AppConfig,
   type AppConfigPatch,
   type AppSettings,
+  type InstalledLlamaRuntime,
   type LlamaRuntimeInfo,
   type ModelsDirInfo,
   type SettingsSectionKey,
@@ -10,6 +11,7 @@ import {
   cleanupDocuments,
   cleanupMemory,
   clearAllPromptLogs,
+  deleteInstalledLlamaRuntime,
   exportDataArchive,
   fetchMemoryStats,
   getConfig,
@@ -20,6 +22,7 @@ import {
   getSettings,
   importDataArchive,
   installLlamaRuntime,
+  listInstalledLlamaRuntimes,
   listLocalModels,
   listSystemPrompts,
   reindexDocuments,
@@ -226,6 +229,10 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
   const [selectedRuntimeVariant, setSelectedRuntimeVariant] = useState("win-cuda12-x64");
   const [includeCudaRuntime, setIncludeCudaRuntime] = useState(false);
   const [runtimeMessage, setRuntimeMessage] = useState<string | null>(null);
+  const [installedRuntimes, setInstalledRuntimes] = useState<InstalledLlamaRuntime[] | null>(null);
+  const [runtimeDeletingId, setRuntimeDeletingId] = useState<string | null>(null);
+  const [installedRuntimesMessage, setInstalledRuntimesMessage] = useState<string | null>(null);
+  const runtimeAutoLoadedRef = useRef(false);
 
   // System prompt state
   const [savedPrompts, setSavedPrompts] = useState<SavedSystemPrompt[]>([]);
@@ -298,7 +305,6 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
 
   const loadRuntimeInfo = useCallback(() => {
     setRuntimeInfoBusy(true);
-    setRuntimeMessage(null);
     getLlamaRuntimeInfo()
       .then((info) => {
         setRuntimeInfo(info);
@@ -309,9 +315,17 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
         });
       })
       .catch((err) => {
-        setRuntimeMessage(err instanceof Error ? err.message : "Runtime 情報の取得に失敗しました");
+        setRuntimeMessage(extractErrorDetail(err, "Runtime 情報の取得に失敗しました"));
       })
       .finally(() => setRuntimeInfoBusy(false));
+  }, []);
+
+  const loadInstalledRuntimes = useCallback(async () => {
+    try {
+      setInstalledRuntimes(await listInstalledLlamaRuntimes());
+    } catch (error) {
+      setInstalledRuntimesMessage(extractErrorDetail(error, "インストール済みバージョンの取得に失敗しました"));
+    }
   }, []);
 
   useEffect(() => {
@@ -360,10 +374,13 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
   }, [view, reloadModels]);
 
   useEffect(() => {
-    if (advancedOpen && !runtimeInfo && !runtimeInfoBusy) {
-      loadRuntimeInfo();
-    }
-  }, [advancedOpen, loadRuntimeInfo, runtimeInfo, runtimeInfoBusy]);
+    // 自動取得は 1 回だけ。失敗時に再試行し続けると GitHub API のレート制限に達する
+    const runtimeVisible = view === "app" && (appSection ? appSection === "runtime" : advancedOpen);
+    if (!runtimeVisible || runtimeAutoLoadedRef.current) return;
+    runtimeAutoLoadedRef.current = true;
+    loadRuntimeInfo();
+    void loadInstalledRuntimes();
+  }, [view, appSection, advancedOpen, loadRuntimeInfo, loadInstalledRuntimes]);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -441,13 +458,36 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
     setRuntimeMessage("Downloading and installing llama.cpp server...");
     try {
       const result = await installLlamaRuntime(selectedRuntimeVariant, includeCudaRuntime);
-      setRuntimeMessage(`${result.label} ${result.tag} をインストールしました`);
+      setRuntimeMessage(
+        `${result.label} ${result.tag} をインストールしました。` +
+        (activeModelPath ? "新しいバージョンはモデルを読み込み直すと使われます。" : "")
+      );
       setLlamaServerVersion(result.tag);
-      await loadRuntimeInfo();
+      loadRuntimeInfo();
+      await loadInstalledRuntimes();
     } catch (error) {
-      setRuntimeMessage(error instanceof Error ? error.message : "llama.cpp server のインストールに失敗しました");
+      setRuntimeMessage(extractErrorDetail(error, "llama.cpp server のインストールに失敗しました"));
     } finally {
       setRuntimeInstallBusy(false);
+    }
+  };
+
+  const handleRuntimeDelete = async (runtime: InstalledLlamaRuntime) => {
+    if (runtimeDeletingId || runtimeInstallBusy) return;
+    const confirmed = window.confirm(
+      `llama.cpp ${runtime.tag}${runtime.label ? `（${runtime.label}）` : ""} を削除しますか？\n${formatBytes(runtime.size_bytes)} の空き容量が増えます。`
+    );
+    if (!confirmed) return;
+    setRuntimeDeletingId(runtime.id);
+    setInstalledRuntimesMessage(null);
+    try {
+      await deleteInstalledLlamaRuntime(runtime.id);
+      setInstalledRuntimesMessage(`${runtime.tag} を削除しました`);
+    } catch (error) {
+      setInstalledRuntimesMessage(extractErrorDetail(error, "llama.cpp の削除に失敗しました"));
+    } finally {
+      await loadInstalledRuntimes();
+      setRuntimeDeletingId(null);
     }
   };
 
@@ -610,6 +650,10 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
   const effectiveCtxPresets = ctxPresetOptions.length > 0 ? ctxPresetOptions : [ctxMax];
   const currentCtxPresetIndex = getNearestCtxPresetIndex(ctxSize, effectiveCtxPresets);
   const selectedRuntime = runtimeInfo?.variants.find((variant) => variant.id === selectedRuntimeVariant) ?? runtimeInfo?.variants[0] ?? null;
+  // 同じバリアントの別バージョンを使用中なら、インストールは「更新」になる
+  const isRuntimeUpdate = Boolean(
+    selectedRuntime && !selectedRuntime.installed && runtimeInfo?.installed_tag && runtimeInfo.installed_variant === selectedRuntime.id
+  );
   const selectedRuntimeHasOptionalDlls = Boolean(selectedRuntime?.runtime_asset);
   const selectedRuntimeSize = (selectedRuntime?.binary_asset?.size_bytes ?? 0) + (includeCudaRuntime ? (selectedRuntime?.runtime_asset?.size_bytes ?? 0) : 0);
 
@@ -1520,10 +1564,10 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
                 <div>
                   <span className="settings-field-label">llama.cpp server Runtime</span>
                   <span className="settings-field-hint">
-                    {runtimeInfo?.tag ? `Latest: ${runtimeInfo.tag}` : "GitHub Releases から最新版を確認します"}
+                    {runtimeInfo?.tag ? `Current: ${runtimeInfo.installed_tag || "未インストール"} / Latest: ${runtimeInfo.tag}` : "GitHub Releases から最新版を確認します"}
                   </span>
                 </div>
-                <button className="runtime-secondary-btn" onClick={loadRuntimeInfo} disabled={runtimeInfoBusy || runtimeInstallBusy}>
+                <button className="runtime-secondary-btn" onClick={() => { setRuntimeMessage(null); loadRuntimeInfo(); }} disabled={runtimeInfoBusy || runtimeInstallBusy}>
                   {runtimeInfoBusy ? "Checking..." : "Check for updates"}
                 </button>
               </div>
@@ -1546,7 +1590,7 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
                   onClick={() => void handleRuntimeInstall()}
                   disabled={!selectedRuntime?.available || runtimeInstallBusy || runtimeInfoBusy}
                 >
-                  {runtimeInstallBusy ? "Installing..." : selectedRuntime?.installed ? "Reinstall" : "Install"}
+                  {runtimeInstallBusy ? "Installing..." : selectedRuntime?.installed ? "Reinstall" : isRuntimeUpdate ? "Update" : "Install"}
                 </button>
               </div>
 
@@ -1580,6 +1624,41 @@ export function SettingsPanel({ onEditSystemPrompt, view = "sidebar", appSection
               )}
 
               {runtimeMessage && <p className="settings-field-hint runtime-message">{runtimeMessage}</p>}
+            </div>
+
+            <div className="runtime-card">
+              <div className="runtime-card-header">
+                <div>
+                  <span className="settings-field-label">インストール済みバージョン</span>
+                  <span className="settings-field-hint">
+                    {installedRuntimes?.length
+                      ? `${installedRuntimes.length} 件 / 合計 ${formatBytes(installedRuntimes.reduce((sum, item) => sum + item.size_bytes, 0))}`
+                      : installedRuntimes ? "インストール済みの llama.cpp はありません" : "確認中..."}
+                  </span>
+                </div>
+              </div>
+              {installedRuntimes?.map((item) => (
+                <div className="runtime-engine-row" key={item.id}>
+                  <div>
+                    <strong>{item.tag}</strong>
+                    <span>{[item.label, formatBytes(item.size_bytes)].filter(Boolean).join(" · ")}</span>
+                  </div>
+                  {item.in_use ? (
+                    <div className="runtime-status latest">使用中</div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="runtime-delete-btn"
+                      aria-label={`llama.cpp ${item.tag} を削除`}
+                      onClick={() => void handleRuntimeDelete(item)}
+                      disabled={runtimeDeletingId !== null || runtimeInstallBusy}
+                    >
+                      {runtimeDeletingId === item.id ? "削除中..." : "削除"}
+                    </button>
+                  )}
+                </div>
+              ))}
+              {installedRuntimesMessage && <p className="settings-field-hint runtime-message">{installedRuntimesMessage}</p>}
             </div>
 
             <div className="stat-list">

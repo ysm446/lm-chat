@@ -3332,6 +3332,38 @@ details.thinking-block[open] .thinking-chevron {
   color: var(--text);
 }
 
+.runtime-delete-btn {
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: rgba(255,255,255,0.04);
+  color: var(--text-dim);
+  font-size: 12px;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.runtime-delete-btn:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: #f87171;
+}
+
+.runtime-delete-btn:active:not(:disabled) {
+  background: rgba(255,255,255,0.12);
+}
+
+.runtime-delete-btn:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 2px;
+}
+
+.runtime-delete-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* System Prompt */
 .sys-prompt-toolbar {
   display: flex;

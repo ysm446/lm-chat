@@ -21,29 +21,31 @@ logger = logging.getLogger(__name__)
 # llama_paths.json は環境側（マシン固有: 絶対 exe/model パス・PID）。ライブラリ切り替えでは不変。
 _PATHS_FILE = llama_paths_path()
 _INSTALL_ROOT = Path(__file__).resolve().parent.parent / "runtime" / "llama_cpp" / "versions"
-_GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+_GITHUB_RELEASES_URL = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
+_GITHUB_LATEST_RELEASE_URL = f"{_GITHUB_RELEASES_URL}/latest"
+_NIGHTLY_TAG_ASSET = "nightly-tag.txt"
 LLAMA_SERVER_BASE_URL = os.environ.get("LLAMA_SERVER_BASE_URL", "http://127.0.0.1:8080")
 
 _RUNTIME_VARIANTS = {
     "win-cpu-x64": {
         "label": "CPU llama.cpp (Windows)",
         "description": "CPU-only llama.cpp server",
-        "required": ("llama-", "bin-win", "x64", ".zip"),
-        "excluded": ("cudart", "cuda", "vulkan", "sycl", "hip", "opencl"),
+        "required": ("llama-", "bin-win-cpu", "x64", ".zip"),
+        "excluded": ("cudart",),
     },
     "win-cuda12-x64": {
         "label": "CUDA 12 llama.cpp (Windows)",
         "description": "NVIDIA CUDA 12 accelerated llama.cpp server",
-        "required": ("llama-", "bin-win", "cuda", "12", "x64", ".zip"),
+        "required": ("llama-", "bin-win", "cuda-12", "x64", ".zip"),
         "excluded": ("cudart",),
-        "runtime_required": ("cudart-llama", "bin-win", "cuda", "12", "x64", ".zip"),
+        "runtime_required": ("cudart-llama", "bin-win", "cuda-12", "x64", ".zip"),
     },
     "win-cuda13-x64": {
         "label": "CUDA 13 llama.cpp (Windows)",
         "description": "NVIDIA CUDA 13 accelerated llama.cpp server",
-        "required": ("llama-", "bin-win", "cuda", "13", "x64", ".zip"),
+        "required": ("llama-", "bin-win", "cuda-13", "x64", ".zip"),
         "excluded": ("cudart",),
-        "runtime_required": ("cudart-llama", "bin-win", "cuda", "13", "x64", ".zip"),
+        "runtime_required": ("cudart-llama", "bin-win", "cuda-13", "x64", ".zip"),
     },
     "win-vulkan-x64": {
         "label": "Vulkan llama.cpp (Windows)",
@@ -86,19 +88,73 @@ def _save_llama_paths(paths: dict) -> None:
     _PATHS_FILE.write_text(json.dumps(paths, indent=2, ensure_ascii=False), "utf-8")
 
 
-def _fetch_latest_release() -> dict:
-    req = urllib_request.Request(
-        _GITHUB_LATEST_RELEASE_URL,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "lm-chat",
-        },
-    )
+def _github_get(url: str, accept: str = "application/vnd.github+json") -> bytes:
+    req = urllib_request.Request(url, headers={"Accept": accept, "User-Agent": "lm-chat"})
     try:
         with urllib_request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return resp.read()
     except URLError as exc:
         raise ValueError(f"Failed to fetch llama.cpp release info: {exc}") from exc
+
+
+def _github_json(url: str) -> dict | list:
+    try:
+        return json.loads(_github_get(url).decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Failed to parse llama.cpp release info: {exc}") from exc
+
+
+def _has_binary_assets(release: dict) -> bool:
+    for asset in release.get("assets") or []:
+        name = str(asset.get("name", "")).lower()
+        if name.startswith("llama-") and name.endswith(".zip"):
+            return True
+    return False
+
+
+def _release_from_nightly_pointer(release: dict) -> dict | None:
+    """安定版リリースの nightly-tag.txt が指すビルド版（bXXXXX）リリースを取得する。"""
+    pointer = next(
+        (a for a in release.get("assets") or [] if str(a.get("name", "")).lower() == _NIGHTLY_TAG_ASSET),
+        None,
+    )
+    url = pointer.get("browser_download_url") if pointer else None
+    if not url:
+        return None
+    try:
+        tag = _github_get(url, accept="application/octet-stream")[:128].decode("utf-8", "replace").strip()
+        if not re.fullmatch(r"[\w.\-]+", tag):
+            logger.warning("Unexpected content in %s: %r", _NIGHTLY_TAG_ASSET, tag)
+            return None
+        build = _github_json(f"{_GITHUB_RELEASES_URL}/tags/{tag}")
+    except ValueError as exc:
+        logger.warning("Failed to follow %s: %s", _NIGHTLY_TAG_ASSET, exc)
+        return None
+    return build if isinstance(build, dict) and _has_binary_assets(build) else None
+
+
+def _fetch_latest_release() -> dict:
+    """バイナリ zip を持つ最新リリースを返す。
+
+    llama.cpp は安定版（vX.Y.Z）を latest にし、バイナリはビルド版（bXXXXX・prerelease）に
+    置く体系になった。安定版にはビルド版タグを書いた nightly-tag.txt しか付かないため、
+    latest にバイナリが無ければそのポインタを辿り、それも駄目なら一覧から最新のビルド版を探す。
+    """
+    latest = _github_json(_GITHUB_LATEST_RELEASE_URL)
+    if not isinstance(latest, dict):
+        raise ValueError("Failed to fetch llama.cpp release info: unexpected response")
+    if _has_binary_assets(latest):
+        return latest
+
+    build = _release_from_nightly_pointer(latest)
+    if build:
+        return build
+
+    releases = _github_json(f"{_GITHUB_RELEASES_URL}?per_page=30")
+    for release in releases if isinstance(releases, list) else []:
+        if isinstance(release, dict) and not release.get("draft") and _has_binary_assets(release):
+            return release
+    raise ValueError("No llama.cpp release with downloadable binaries was found")
 
 
 def _asset_matches(asset: dict, required: tuple[str, ...], excluded: tuple[str, ...] = ()) -> bool:
@@ -260,6 +316,76 @@ def install_llama_runtime(variant: str, include_runtime: bool = False) -> dict:
         if temp_dir.exists():
             shutil.rmtree(temp_dir, ignore_errors=True)
         raise
+
+
+def _is_current_runtime(directory: Path, exe: str) -> bool:
+    if not exe:
+        return False
+    try:
+        return Path(exe).resolve().is_relative_to(directory.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _installed_runtime_dirs() -> list[Path]:
+    # "." 始まりはインストール途中（.tmp-）の作業フォルダ
+    if not _INSTALL_ROOT.is_dir():
+        return []
+    return [entry for entry in _INSTALL_ROOT.iterdir() if entry.is_dir() and not entry.name.startswith(".")]
+
+
+def _describe_runtime_dir(directory: Path, current_exe: str) -> dict:
+    name = directory.name
+    variant = next((key for key in _RUNTIME_VARIANTS if name.endswith(f"-{key}")), "")
+    return {
+        "id": name,
+        "tag": name[: -len(variant) - 1] if variant else name,
+        "variant": variant,
+        "label": _RUNTIME_VARIANTS[variant]["label"] if variant else "",
+        "size_bytes": sum(f.stat().st_size for f in directory.rglob("*") if f.is_file()),
+        "in_use": _is_current_runtime(directory, current_exe),
+    }
+
+
+def list_installed_runtimes() -> list[dict]:
+    """ダウンロード済みの llama.cpp 一覧（ビルド番号の新しい順）。"""
+    current_exe = get_llama_paths().get("llama_exe", "")
+    items = [_describe_runtime_dir(entry, current_exe) for entry in _installed_runtime_dirs()]
+
+    def sort_key(item: dict) -> tuple[int, str]:
+        match = re.match(r"b(\d+)", item["tag"])
+        return (int(match.group(1)) if match else 0, item["id"])
+
+    return sorted(items, key=sort_key, reverse=True)
+
+
+def delete_installed_runtime(runtime_id: str) -> None:
+    """ダウンロード済みの llama.cpp を 1 つ削除する。
+
+    存在しなければ LookupError、使用中なら RuntimeError。
+    """
+    # 実在するフォルダ名との照合に限定し、任意パスの削除を防ぐ
+    target = next((entry for entry in _installed_runtime_dirs() if entry.name == runtime_id), None)
+    if target is None:
+        raise LookupError(f"指定された llama.cpp が見つかりません: {runtime_id}")
+    if _is_current_runtime(target, get_llama_paths().get("llama_exe", "")):
+        raise RuntimeError("現在使用中の llama.cpp は削除できません")
+
+    # 先に実行ファイルだけを消す。更新前の版でサーバーが動作中だと Windows ではここで失敗するため、
+    # 一部のファイルだけ消えた壊れた状態にならない。
+    try:
+        exe = _find_llama_server_exe(target)
+        if exe:
+            exe.unlink()
+    except OSError as exc:
+        raise RuntimeError(
+            "ファイルが使用中のため削除できません。モデルをイジェクトしてから再試行してください"
+        ) from exc
+    try:
+        shutil.rmtree(target)
+    except OSError as exc:
+        logger.warning("Failed to fully remove %s: %s", target, exc)
+        raise RuntimeError("一部のファイルを削除できませんでした。もう一度削除してください") from exc
 
 
 def _get_tracked_pid(paths: dict | None = None) -> int | None:

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..runtime_store import get as get_runtime_data
 from ..llama_manager import (
+    delete_installed_runtime,
     eject_model,
     get_llama_paths,
     get_llama_runtime_info,
@@ -13,6 +14,7 @@ from ..llama_manager import (
     get_model_props,
     install_llama_runtime,
     is_ready,
+    list_installed_runtimes,
     switch_model,
 )
 
@@ -54,6 +56,22 @@ def llama_install_runtime(payload: dict) -> dict:
         return install_llama_runtime(variant, include_runtime=include_runtime)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/llama/runtimes")
+def llama_runtimes() -> list[dict]:
+    return list_installed_runtimes()
+
+
+@router.delete("/llama/runtimes/{runtime_id}")
+def llama_delete_runtime(runtime_id: str) -> dict:
+    try:
+        delete_installed_runtime(runtime_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"status": "deleted", "id": runtime_id}
 
 
 @router.post("/llama/eject")

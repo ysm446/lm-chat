@@ -129,6 +129,16 @@ export type LlamaRuntimeInfo = {
   variants: LlamaRuntimeVariant[];
 };
 
+/** ダウンロード済みの llama.cpp（runtime/llama_cpp/versions 配下の 1 フォルダ） */
+export type InstalledLlamaRuntime = {
+  id: string;
+  tag: string;
+  variant: string;
+  label: string;
+  size_bytes: number;
+  in_use: boolean;
+};
+
 export type LlamaRuntimeInstallResult = {
   status: string;
   tag: string;
@@ -506,6 +516,14 @@ export function installLlamaRuntime(variant: string, includeRuntime = false) {
     method: "POST",
     body: JSON.stringify({ variant, include_runtime: includeRuntime }),
   });
+}
+
+export function listInstalledLlamaRuntimes() {
+  return request<InstalledLlamaRuntime[]>("/llama/runtimes");
+}
+
+export function deleteInstalledLlamaRuntime(id: string) {
+  return request<{ status: string; id: string }>(`/llama/runtimes/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export function ejectLlamaModel() {

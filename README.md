@@ -54,7 +54,7 @@
 - 推論パラメータ調整（temperature、ctx_size、GPU layers、completion length）
 - 下部システムリソースバー（CPU / RAM / GPU / VRAM）
 - 左下の歯車から開く設定ウインドウ（左ナビ + 右ペインの 2 ペイン構成）でアプリ全体設定（Interface / Runtime / Data / Debug）を管理
-- llama.cpp server Runtime のダウンロード / バージョン選択（CPU / CUDA バリアント）
+- llama.cpp server Runtime のダウンロード / 更新 / バリアント選択（CPU / CUDA / Vulkan）と、ダウンロード済みバージョンの一覧・削除
 
 ## Document RAG
 
